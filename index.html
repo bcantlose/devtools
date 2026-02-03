@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>legacy_mri_universal_v4.js</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --primary: #00ff00; --bg: #0a0a0a; --panel: #141414; --text: #e0e0e0; }
+        body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', sans-serif; margin: 0; }
+        .container { max-width: 1100px; margin: 20px auto; padding: 20px; border: 1px solid #333; }
+        h1 { font-family: 'Courier New', monospace; color: var(--primary); border-bottom: 1px solid var(--primary); cursor: pointer; user-select: none; }
+        .slot-bar { display: flex; gap: 5px; margin-bottom: 20px; overflow-x: auto; padding-bottom: 10px; }
+        .slot-btn { background: #222; color: #888; border: 1px solid #444; padding: 10px; cursor: pointer; flex: 1; text-transform: uppercase; font-size: 0.7em; white-space: nowrap; }
+        .slot-btn.active { border-color: var(--primary); color: var(--primary); background: #002200; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 15px; margin-bottom: 20px; }
+        .card { background: var(--panel); padding: 15px; border: 1px solid #333; border-radius: 4px; }
+        label { display: block; font-size: 0.7em; color: #888; text-transform: uppercase; margin-bottom: 5px; }
+        input { background: #000; border: 1px solid #333; color: #fff; padding: 8px; width: 100%; box-sizing: border-box; }
+        input:focus { border-color: var(--primary); outline: none; }
+        .history-table { width: 100%; font-size: 0.8em; border-collapse: collapse; margin-top: 10px; }
+        .history-table th { text-align: left; color: #555; border-bottom: 1px solid #333; }
+        #stealth-ui { display: none; background: #1e1e1e; color: #d4d4d4; font-family: 'Consolas', monospace; padding: 40px; height: 100vh; overflow-y: auto; }
+        .code-keyword { color: #569cd6; } .code-func { color: #dcdcaa; }
+    </style>
+</head>
+<body>
+
+<div id="main-ui" class="container">
+    <h1 title="Double-tap for Stealth">LEGACY_MRI // UNIVERSAL_v4</h1>
+    
+    <div class="slot-bar" id="slot-manager">
+        <button class="slot-btn active" onclick="switchSlot(0)">Slot 1</button>
+        <button class="slot-btn" onclick="switchSlot(1)">Slot 2</button>
+        <button class="slot-btn" onclick="switchSlot(2)">Slot 3</button>
+        <button class="slot-btn" onclick="switchSlot(3)">Slot 4</button>
+        <button class="slot-btn" onclick="switchSlot(4)">Slot 5</button>
+    </div>
+
+    <div class="grid">
+        <div class="card"><label>Target Name</label><input type="text" id="label" oninput="saveCurrentSlot()"></div>
+        <div class="card"><label>Principal Balance ($)</label><input type="number" id="balance" oninput="solve('weekly')"></div>
+        <div class="card"><label>Weekly Accrual/Overhead ($)</label><input type="number" id="accrual" oninput="solve('weekly')"></div>
+        <div class="card"><label>Target Date</label><input type="date" id="end-date" oninput="solve('weekly')"></div>
+    </div>
+
+    <div class="grid">
+        <div class="card" style="border-left: 4px solid var(--primary);"><label>Weekly Payment ($)</label><input type="number" id="weekly-pmt" oninput="solve('weekly')"></div>
+        <div class="card" style="border-left: 4px solid var(--primary);"><label>Annual Lump Sum ($)</label><input type="number" id="lump-total" oninput="solve('lump')"></div>
+        <div class="card"><button onclick="logPayment()" style="background:var(--primary); color:#000; border:none; padding:12px; width:100%; cursor:pointer; font-weight:bold;">LOG PAYMENT</button></div>
+    </div>
+
+    <div class="grid" style="grid-template-columns: 2fr 1fr;">
+        <div class="card"><canvas id="chart" height="120"></canvas></div>
+        <div class="card" style="overflow-y: auto; max-height: 250px;">
+            <label>Payment Logs</label>
+            <table class="history-table" id="history-log">
+                <thead><tr><th>Date</th><th>Amount</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div id="stealth-ui">
+    <div><span class="code-keyword">import</span> { AssetManager } <span class="code-keyword">from</span> <span class="code-string">'@legacy/core'</span>;</div>
+    <br>
+    <div><span class="code-keyword">const</span> <span class="code-func">initializeAudit</span> = (data) => {</div>
+    <div style="padding-left: 20px;">
+        <span class="code-keyword">return</span> data.map(item => ({ ...item, <span class="code-func">reconciled</span>: <span class="code-keyword">true</span> }));
+    </div>
+    <div>};</div>
+    <br>
+    <div style="color: #6a9955;">// [MOBILE_STAY_CLEAN] Double-tap header to return to main UI.</div>
+    <div style="color: #ce9178;">// System check: Integrity 100%</div>
+</div>
+
+<script>
+    let currentSlotIndex = 0;
+    let slots = JSON.parse(localStorage.getItem('mri_slots')) || Array(5).fill(null).map((_, i) => ({
+        label: `Slot ${i+1}`, balance: 28426.71, accrual: 73, weekly: 155, lump: 7000, end: '2027-12-31', history: []
+    }));
+
+    let chart;
+
+    function switchSlot(index) {
+        saveCurrentSlot();
+        currentSlotIndex = index;
+        document.querySelectorAll('.slot-btn').forEach((b, i) => b.classList.toggle('active', i === index));
+        loadSlotData();
+    }
+
+    function loadSlotData() {
+        const s = slots[currentSlotIndex];
+        document.getElementById('label').value = s.label;
+        document.getElementById('balance').value = s.balance;
+        document.getElementById('accrual').value = s.accrual;
+        document.getElementById('weekly-pmt').value = s.weekly;
+        document.getElementById('lump-total').value = s.lump;
+        document.getElementById('end-date').value = s.end;
+        renderHistory();
+        solve('weekly');
+    }
+
+    function saveCurrentSlot() {
+        slots[currentSlotIndex] = {
+            label: document.getElementById('label').value,
+            balance: parseFloat(document.getElementById('balance').value) || 0,
+            accrual: parseFloat(document.getElementById('accrual').value) || 0,
+            weekly: parseFloat(document.getElementById('weekly-pmt').value) || 0,
+            lump: parseFloat(document.getElementById('lump-total').value) || 0,
+            end: document.getElementById('end-date').value,
+            history: slots[currentSlotIndex].history
+        };
+        localStorage.setItem('mri_slots', JSON.stringify(slots));
+        document.querySelectorAll('.slot-btn')[currentSlotIndex].innerText = slots[currentSlotIndex].label;
+    }
+
+    function solve(trigger) {
+        const bal = parseFloat(document.getElementById('balance').value) || 0;
+        const acc = parseFloat(document.getElementById('accrual').value) || 0;
+        const end = new Date(document.getElementById('end-date').value);
+        const weeks = Math.max(1, Math.ceil((end - new Date()) / (7 * 24 * 60 * 60 * 1000)));
+
+        if (trigger === 'weekly') {
+            const weekly = parseFloat(document.getElementById('weekly-pmt').value) || 0;
+            const neededLump = ((bal + (acc * weeks)) - (weekly * weeks)) / (weeks / 52.14);
+            document.getElementById('lump-total').value = Math.max(0, neededLump).toFixed(2);
+        } else {
+            const lump = parseFloat(document.getElementById('lump-total').value) || 0;
+            const neededWeekly = ((bal + (acc * weeks)) - (lump * (weeks / 52.14))) / weeks;
+            document.getElementById('weekly-pmt').value = Math.max(0, neededWeekly).toFixed(2);
+        }
+        updateChart(weeks, bal, acc);
+        saveCurrentSlot();
+    }
+
+    function logPayment() {
+        const amt = parseFloat(document.getElementById('weekly-pmt').value);
+        const acc = parseFloat(document.getElementById('accrual').value);
+        const date = new Date().toLocaleDateString();
+        slots[currentSlotIndex].history.unshift({ date, amt });
+        
+        // Deduct surplus from principal balance
+        const currentBal = parseFloat(document.getElementById('balance').value);
+        const surplus = amt - acc;
+        document.getElementById('balance').value = (currentBal - surplus).toFixed(2);
+        
+        renderHistory();
+        saveCurrentSlot();
+        solve('weekly');
+    }
+
+    function renderHistory() {
+        const tbody = document.querySelector('#history-log tbody');
+        tbody.innerHTML = (slots[currentSlotIndex].history || []).map(h => `<tr><td>${h.date}</td><td>$${h.amt}</td></tr>`).join('');
+    }
+
+    function updateChart(weeks, bal, acc) {
+        const weekly = parseFloat(document.getElementById('weekly-pmt').value);
+        const lump = parseFloat(document.getElementById('lump-total').value);
+        let data = []; let labels = []; let temp = bal;
+        for (let i = 0; i <= weeks; i++) {
+            labels.push(`W${i}`); data.push(temp.toFixed(2));
+            temp += acc; temp -= weekly;
+            if (i > 0 && i % 26 === 0) temp -= (lump / 2);
+        }
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById('chart'), {
+            type: 'line', data: { labels, datasets: [{ data, borderColor: '#00ff00', borderWidth: 1, pointRadius: 0, fill: true, backgroundColor: 'rgba(0,255,0,0.05)' }]},
+            options: { scales: { y: { grid: { color: '#222' } }, x: { display: false } }, plugins: { legend: { display: false } }, animation: false }
+        });
+    }
+
+    function toggleStealth() {
+        const m = document.getElementById('main-ui');
+        const s = document.getElementById('stealth-ui');
+        const isHidden = m.style.display === 'none';
+        m.style.display = isHidden ? 'block' : 'none';
+        s.style.display = isHidden ? 'none' : 'block';
+    }
+
+    // Keyboard and Mobile Triggers
+    window.addEventListener('keydown', e => { if (e.altKey && e.key.toLowerCase() === 's') toggleStealth(); });
+    document.querySelector('h1').addEventListener('dblclick', toggleStealth);
+    document.getElementById('stealth-ui').addEventListener('dblclick', toggleStealth);
+
+    loadSlotData();
+</script>
+</body>
+</html>
